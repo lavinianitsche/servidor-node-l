@@ -57,6 +57,26 @@ connection.connect((err) => {
         return;
         }
     });
+
+    const createTableEstabelecimento = `
+      CREATE TABLE IF NOT EXISTS estabelecimento(
+        id_estabelecimento INT AUTO_INCREMENT PRIMARY KEY,
+        nome VARCHAR(150) NOT NULL,
+        categoria VARCHAR(50) NOT NULL,
+        faixa_preco VARCHAR(50) NOT NULL,
+        avaliacao_media DECIMAL(3,2),
+        latitude DECIMAL(10,8) NOT NULL,
+        longitude DECIMAL(11,8) NOT NULL,
+        horario_abertura TIME,
+        horario_fechamento TIME,
+        ativo BOOLEAN
+      )`;
+      connection.query( createTableEstabelecimento, (err) => {
+        if (err) {
+          console.error('Erro ao criar tabela: ', err.stack );
+          return;
+        }
+      });
 });
 
 app.get('/alunos', (req, res) => {
@@ -86,6 +106,32 @@ app.get('/bagagem', (req, res) => {
     }));
 
     res.json(listaFinal);
+  });
+});
+
+app.get('/estabelecimentos', (req, res) => {
+  const { faixa_preco, categoria } = req.query;
+
+  let query = 'SELECT * FROM estabelecimento WHERE ativo = true';
+  const params = [];
+
+  if (faixa_preco) {
+    query += ' AND faixa_preco = ?';
+    params.push(faixa_preco);
+  }
+
+  if (categoria) {
+    query += ' AND categoria = ?';
+    params.push(categoria);
+  }
+
+  query += ' ORDER BY avaliacao_media DESC';
+
+  connection.query(query, params, (err, results) => {
+    if (err) {
+      return res.status(500).json({ erro: 'Erro ao buscar estabelecimentos' });
+    }
+    res.json(results);
   });
 });
 
