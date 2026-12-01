@@ -9,7 +9,7 @@ const port = 3000;
 
 app.use(cors());
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'C:/Users/escola/Documents/sleepStreet')));
+app.use(express.static('C:/Users/escola/Documents/sleepStreet'));
 
 const connection = mysql.createConnection({
     host: 'localhost',
@@ -69,6 +69,28 @@ connection.connect((err) => {
         if (err) {
             console.error('erro ao criar tabela: ', err.stack);
             return;
+        }
+    });
+
+    const emailAdmin = 'laviair@sleepstreet.com';
+    connection.query('SELECT id_usuario FROM usuario WHERE email = ?', [emailAdmin], async (err, rows) => {
+        if (err) {
+            console.error('Erro ao verificar admin:', err);
+            return;
+        }
+        if (rows.length === 0) {
+            const hashAdmin = await bcrypt.hash('adminlaviair04', 12);
+            const sqlAdmin = `
+                INSERT INTO usuario (nome, email, senha_hash, data_nascimento, maior_idade, tipo_usuario, consentimento_lgpd_geo)
+                VALUES (?, ?, ?, ?, 1, 'admin', 0)
+            `;
+            connection.query(sqlAdmin, ['Administrador LaviAir', emailAdmin, hashAdmin, '1995-01-01'], (errInsert) => {
+                if (errInsert) {
+                    console.error('Erro ao inserir admin:', errInsert);
+                    return;
+                }
+                console.log('Conta Admin: laviair@sleepstreet.com / adminlaviair04');
+            });
         }
     });
 });
@@ -149,7 +171,7 @@ app.post('/login', (req, res) => {
         return res.status(400).json({ erro: 'preencha todos os campos' });
     }
 
-    const query = 'select id_usuario, nome, email, senha_hash from usuario where email = ?';
+    const query = 'SELECT id_usuario, nome, email, senha_hash, tipo_usuario FROM usuario WHERE email = ?';
     
     connection.query(query, [email], async (err, results) => {
         if (err) {
@@ -175,7 +197,8 @@ app.post('/login', (req, res) => {
                 usuario: {
                     id: usuarioEncontrado.id_usuario,
                     nome: usuarioEncontrado.nome,
-                    email: usuarioEncontrado.email
+                    email: usuarioEncontrado.email,
+                    tipo: usuarioEncontrado.tipo_usuario // || 'viajante'
                 }
             });
 
@@ -342,6 +365,180 @@ app.get('/estabelecimentos', (req, res) => {
     });
 });
 
-app.listen(port, () => {
-    console.log(`servidor rodando em http://localhost:${port}/`);
+function verificarAdmin(req, res, next) {
+    const idAdmin = req.headers['x-admin-id'];
+    if (!idAdmin) {
+        return res.status(401).json({ erro: 'Acesso não autenticado.' });
+    }
+
+    connection.query(
+        'SELECT tipo_usuario FROM usuario WHERE id_usuario = ?',
+        [idAdmin],
+        (err, results) => {
+            if (err || results.length === 0 || results[0].tipo_usuario !== 'admin') {
+                return res.status(403).json({ erro: 'Acesso negado. Restrito a administradores.' });
+            }
+            next();
+        }
+    );
+}
+
+app.get('/admin/dashboard', verificarAdmin, async (req, res) => {
+    const db = connection.promise();
+    try {
+        // 1. Busca estabelecimentos
+        const [estabelecimentos] = await db.query(
+            'SELECT id_estabelecimento, nome, categoria, faixa_preco, avaliacao_media, horario_abertura, horario_fechamento, ativo FROM estabelecimento ORDER BY id_estabelecimento DESC'
+        );
+
+        // 2. Busca métricas de usuários
+        const [usuarios] = await db.query(
+            'SELECT COUNT(*) AS total, SUM(CASE WHEN maior_idade = 0 THEN 1 ELSE 0 END) AS menores FROM usuario WHERE tipo_usuario = "viajante"'
+        );
+
+        // 3. Busca reembolsos com fallback seguro caso a tabela/colunas ainda não estejam populadas
+        let reembolsos = [];
+        try {
+            const [rowsReembolsos] = await db.query(`
+                SELECT r.id_reembolso,
+                       COALESCE(r.motivo, r.descricao, 'Solicitação de reembolso') AS motivo,
+                       COALESCE(r.valor_solicitado, r.valor, 0) AS valor_solicitado,
+                       r.status,
+                       u.nome AS nome_viajante,
+                       v.destino_cidade
+                FROM solicitacao_reembolso r
+                JOIN viagem v ON r.id_viagem = v.id_viagem
+                JOIN usuario u ON v.id_viajante = u.id_usuario
+                ORDER BY r.id_reembolso DESC
+            `);
+            reembolsos = rowsReembolsos;
+        } catch (errReemb) {
+            console.warn('Aviso ao consultar solicitacao_reembolso:', errReemb.message);
+            // Tenta consulta simples sem JOIN caso a estrutura da tabela seja diferente
+            try {
+                const [simples] = await db.query('SELECT * FROM solicitacao_reembolso');
+                reembolsos = simples.map(r => ({
+                    id_reembolso: r.id_reembolso || r.id,
+                    motivo: r.motivo || r.descricao || 'Incidente registrado',
+                    valor_solicitado: Number(r.valor_solicitado || r.valor || 0),
+                    status: r.status || 'pendente',
+                    nome_viajante: 'Viajante',
+                    destino_cidade: 'Viagem'
+                }));
+            } catch (e) {
+                reembolsos = [];
+            }
+        }
+
+        res.json({
+            metricas: {
+                totalViajantes: Number(usuarios[0].total || 0),
+                viajantesMenores: Number(usuarios[0].menores || 0),
+                estabelecimentosAtivos: estabelecimentos.filter(e => e.ativo).length,
+                reembolsosPendentes: reembolsos.filter(r => r.status === 'pendente' || r.status === 'em_analise').length
+            },
+            estabelecimentos,
+            reembolsos
+        });
+    } catch (err) {
+        console.error('Erro detalhado no dashboard admin:', err);
+        res.status(500).json({ erro: 'Erro ao carregar painel administrativo: ' + err.message });
+    }
+});
+
+app.post('/admin/estabelecimentos', verificarAdmin, (req, res) => {
+    const { nome, categoria, faixa_preco, latitude, longitude, horario_abertura, horario_fechamento } = req.body;
+
+    if (!nome || !categoria || !faixa_preco) {
+        return res.status(400).json({ erro: 'Nome, categoria e faixa de preço são obrigatórios.' });
+    }
+
+    const lat = latitude || -25.4284;
+    const lng = longitude || -49.2733;
+
+    const sql = `
+        INSERT INTO estabelecimento (nome, categoria, faixa_preco, avaliacao_media, latitude, longitude, horario_abertura, horario_fechamento, ativo)
+        VALUES (?, ?, ?, 5.00, ?, ?, ?, ?, true)
+    `;
+
+    connection.query(sql, [nome, categoria, faixa_preco, lat, lng, horario_abertura || '08:00', horario_fechamento || '22:00'], (err, result) => {
+        if (err) {
+            console.error('Erro ao criar estabelecimento:', err);
+            return res.status(500).json({ erro: 'Erro ao salvar estabelecimento.' });
+        }
+        res.status(201).json({ id: result.insertId, mensagem: 'Estabelecimento cadastrado com sucesso!' });
+    });
+});
+
+app.patch('/admin/estabelecimentos/:id/status', verificarAdmin, (req, res) => {
+    const { id } = req.params;
+    const { ativo } = req.body;
+
+    connection.query('UPDATE estabelecimento SET ativo = ? WHERE id_estabelecimento = ?', [ativo ? 1 : 0, id], (err) => {
+        if (err) {
+            return res.status(500).json({ erro: 'Erro ao atualizar status do estabelecimento.' });
+        }
+        res.json({ mensagem: 'Status atualizado com sucesso!' });
+    });
+});
+
+app.patch('/admin/reembolsos/:id', verificarAdmin, (req, res) => {
+    const { id } = req.params;
+    const { status } = req.body; // 'aprovado', 'rejeitado' ou 'em_analise'
+
+    if (!['aprovado', 'rejeitado', 'em_analise'].includes(status)) {
+        return res.status(400).json({ erro: 'Status inválido.' });
+    }
+
+    connection.query('UPDATE solicitacao_reembolso SET status = ? WHERE id_reembolso = ?', [status, id], (err) => {
+        if (err) {
+            return res.status(500).json({ erro: 'Erro ao atualizar solicitação de reembolso.' });
+        }
+        res.json({ mensagem: `Solicitação marcada como ${status}.` });
+    });
+});
+
+// Editar dados do estabelecimento (Nome, Categoria, Faixa de Preço e Horários)
+app.put('/admin/estabelecimentos/:id', verificarAdmin, (req, res) => {
+    const { id } = req.params;
+    const { nome, categoria, faixa_preco, horario_abertura, horario_fechamento } = req.body;
+
+    if (!nome || !categoria || !faixa_preco) {
+        return res.status(400).json({ erro: 'Nome, categoria e faixa de preço são obrigatórios.' });
+    }
+
+    const sql = `
+        UPDATE estabelecimento 
+        SET nome = ?, categoria = ?, faixa_preco = ?, horario_abertura = ?, horario_fechamento = ?
+        WHERE id_estabelecimento = ?
+    `;
+
+    connection.query(
+        sql,
+        [nome, categoria, faixa_preco, horario_abertura || '08:00', horario_fechamento || '22:00', id],
+        (err) => {
+            if (err) {
+                console.error('Erro ao editar estabelecimento:', err);
+                return res.status(500).json({ erro: 'Erro ao atualizar estabelecimento.' });
+            }
+            res.json({ mensagem: 'Estabelecimento atualizado com sucesso!' });
+        }
+    );
+});
+
+// Excluir estabelecimento definitivamente
+app.delete('/admin/estabelecimentos/:id', verificarAdmin, (req, res) => {
+    const { id } = req.params;
+
+    connection.query('DELETE FROM estabelecimento WHERE id_estabelecimento = ?', [id], (err) => {
+        if (err) {
+            console.error('Erro ao excluir estabelecimento:', err);
+            return res.status(500).json({ erro: 'Erro ao remover estabelecimento. Verifique se há avaliações vinculadas.' });
+        }
+        res.json({ mensagem: 'Estabelecimento removido com sucesso!' });
+    });
+});
+
+app.listen(port, '0.0.0.0', () => {
+    console.log(`servidor rodando em http://localhost:${port}/ e http://127.0.0.1:${port}/`);
 });
