@@ -93,6 +93,17 @@ connection.connect((err) => {
             });
         }
     });
+
+    connection.query(`
+        CREATE TABLE IF NOT EXISTS checklist_item (
+            id_item INT AUTO_INCREMENT PRIMARY KEY,
+            id_usuario INT NOT NULL,
+            nome_item VARCHAR(120) NOT NULL,
+            quantidade INT NOT NULL DEFAULT 1,
+            categoria VARCHAR(50) DEFAULT 'geral',
+            concluido TINYINT(1) NOT NULL DEFAULT 0
+        )
+    `);
 });
 
 function verificarMaiorIdade(dataNascimento) {
@@ -526,7 +537,6 @@ app.put('/admin/estabelecimentos/:id', verificarAdmin, (req, res) => {
     );
 });
 
-// Excluir estabelecimento definitivamente
 app.delete('/admin/estabelecimentos/:id', verificarAdmin, (req, res) => {
     const { id } = req.params;
 
@@ -536,6 +546,133 @@ app.delete('/admin/estabelecimentos/:id', verificarAdmin, (req, res) => {
             return res.status(500).json({ erro: 'Erro ao remover estabelecimento. Verifique se há avaliações vinculadas.' });
         }
         res.json({ mensagem: 'Estabelecimento removido com sucesso!' });
+    });
+});
+
+app.get('/checklist/:idUsuario', (req, res) => {
+    const { idUsuario } = req.params;
+    connection.query(
+        'SELECT * FROM checklist_item WHERE id_usuario = ? ORDER BY concluido ASC, id_item DESC',
+        [idUsuario],
+        (err, rows) => {
+            if (err) {
+                console.error('Erro ao buscar checklist:', err);
+                return res.status(500).json({ erro: 'Erro ao carregar checklist.' });
+            }
+            res.json(rows);
+        }
+    );
+});
+
+app.post('/checklist/gerar', (req, res) => {
+    const { idUsuario, dias, clima, perfil, limparAnteriores } = req.body;
+    const qtdDias = Math.max(1, parseInt(dias, 10) || 3);
+
+    if (!idUsuario) {
+        return res.status(400).json({ erro: 'Usuário não identificado.' });
+    }
+
+    const itensBase = [
+        { nome: 'Documento com foto (RG/CNH/Passaporte)', qtd: 1, cat: 'documentos' },
+        { nome: 'Carregador de celular e powerbank', qtd: 1, cat: 'eletronicos' },
+        { nome: 'Kit higiene pessoal (escova, pasta, desodorante)', qtd: 1, cat: 'higiene' },
+        { nome: 'Trocas de roupa íntima e meias', qtd: qtdDias + 1, cat: 'vestuario' },
+        { nome: 'Camisetas / blusas básicas', qtd: qtdDias, cat: 'vestuario' },
+        { nome: 'Calças / bermudas', qtd: Math.ceil(qtdDias / 2), cat: 'vestuario' }
+    ];
+
+    if (clima === 'frio') {
+        itensBase.push(
+            { nome: 'Casaco pesado / jaqueta térmica', qtd: Math.max(1, Math.ceil(qtdDias / 3)), cat: 'clima' },
+            { nome: 'Blusa de segunda pele / tricô', qtd: Math.ceil(qtdDias / 2), cat: 'clima' }
+        );
+    } else if (clima === 'calor') {
+        itensBase.push(
+            { nome: 'Protetor solar e óculos de sol', qtd: 1, cat: 'clima' },
+            { nome: 'Roupa de banho / chinelo', qtd: 1, cat: 'clima' }
+        );
+    } else {
+        itensBase.push(
+            { nome: 'Corta-vento ou moletom leve', qtd: 1, cat: 'clima' },
+            { nome: 'Guarda-chuva compacto', qtd: 1, cat: 'clima' }
+        );
+    }
+
+    if (perfil === 'trabalho') {
+        itensBase.push(
+            { nome: 'Notebook e carregador', qtd: 1, cat: 'perfil' },
+            { nome: 'Roupa social / alinhada', qtd: Math.ceil(qtdDias / 2), cat: 'perfil' }
+        );
+    } else if (perfil === 'aventura') {
+        itensBase.push(
+            { nome: 'Tênis confortável para trilha/caminhada', qtd: 1, cat: 'perfil' },
+            { nome: 'Garrafa térmica e repelente', qtd: 1, cat: 'perfil' }
+        );
+    } else {
+        itensBase.push(
+            { nome: 'Tênis confortável para passeios', qtd: 1, cat: 'perfil' },
+            { nome: 'Mochila pequena para o dia a dia', qtd: 1, cat: 'perfil' }
+        );
+    }
+
+    const inserirItens = () => {
+        const values = itensBase.map(item => [idUsuario, item.nome, item.qtd, item.cat, 0]);
+        connection.query(
+            'INSERT INTO checklist_item (id_usuario, nome_item, quantidade, categoria, concluido) VALUES ?',
+            [values],
+            (err) => {
+                if (err) {
+                    console.error('Erro checklist:', err);
+                    return res.status(500).json({ erro: 'Erro no banco: ' + err.message });
+                }
+                res.status(201).json({ mensagem: 'Lista de bagagem gerada com sucesso!' });
+            }
+        );
+    };
+
+    if (limparAnteriores) {
+        connection.query('DELETE FROM checklist_item WHERE id_usuario = ?', [idUsuario], () => inserirItens());
+    } else {
+        inserirItens();
+    }
+});
+
+app.post('/checklist', (req, res) => {
+    const { idUsuario, nome_item, quantidade } = req.body;
+    if (!idUsuario || !nome_item) {
+        return res.status(400).json({ erro: 'Informe o nome do item.' });
+    }
+    connection.query(
+        'INSERT INTO checklist_item (id_usuario, nome_item, quantidade, categoria, concluido) VALUES (?, ?, ?, "manual", 0)',
+        [idUsuario, nome_item, Math.max(1, parseInt(quantidade, 10) || 1)],
+        (err) => {
+            if (err) {
+                console.error('Erro checklist:', err);
+                return res.status(500).json({ erro: 'Erro no banco: ' + err.message });
+            }
+            res.status(201).json({ mensagem: 'Item adicionado!' });
+        }
+    );
+});
+
+app.patch('/checklist/:idItem', (req, res) => {
+    const { idItem } = req.params;
+    const { concluido } = req.body;
+    connection.query(
+        'UPDATE checklist_item SET concluido = ? WHERE id_item = ?',
+        [concluido ? 1 : 0, idItem],
+        (err) => {
+            if (err) return res.status(500).json({ erro: 'Erro ao atualizar item.' });
+            res.json({ mensagem: 'Atualizado!' });
+        }
+    );
+});
+
+app.delete('/checklist/:idItem', (req, res) => {
+    const { idItem } = req.params;
+    connection.query('DELETE FROM checklist_item WHERE id_item = ?', [idItem], (err) => {
+        if (err) return res.status(500).json({ erro: 'Erro ao remover item.' });
+        res.json({ mensagem: 'Removido!' });
     });
 });
 
