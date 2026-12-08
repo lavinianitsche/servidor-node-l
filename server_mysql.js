@@ -1,4 +1,3 @@
-const path = require('path');
 const express = require('express');
 const mysql = require('mysql2');
 const cors = require('cors');
@@ -9,7 +8,6 @@ const port = 3000;
 
 app.use(cors());
 app.use(express.json());
-app.use(express.static('C:/Users/escola/Documents/sleepStreet'));
 
 const connection = mysql.createConnection({
     host: 'localhost',
