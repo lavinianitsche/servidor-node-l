@@ -25,18 +25,6 @@ connection.connect((err) => {
     }
     console.log('conectado ao mysql com sucesso!');
 
-    const createTableQuery = `
-      CREATE TABLE IF NOT EXISTS alunos(
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        nome VARCHAR(255) NOT NULL
-      )`;
-    connection.query(createTableQuery, (err) => {
-        if (err) {
-            console.error('erro ao criar tabela: ', err.stack);
-            return;
-        }
-    });
-
     const createTableBagagemQuery = `
       CREATE TABLE IF NOT EXISTS itens_bagagem (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -89,13 +77,12 @@ connection.connect((err) => {
                     console.error('Erro ao inserir admin:', errInsert);
                     return;
                 }
-                console.log('Conta Admin: laviair@sleepstreet.com / adminlaviair04');
             });
         }
     });
 
     connection.query(`
-        CREATE TABLE IF NOT EXISTS checklist_item (
+        CREATE TABLE IF NOT EXISTS checklist_bagagem (
             id_item INT AUTO_INCREMENT PRIMARY KEY,
             id_usuario INT NOT NULL,
             nome_item VARCHAR(120) NOT NULL,
@@ -321,15 +308,6 @@ function formatarData(d) {
     return `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
 }
 
-app.get('/alunos', (req, res) => {
-    connection.query('SELECT * FROM alunos', (err, results) => {
-        if (err) {
-            return res.status(500).json({ erro: 'erro ao buscar alunos' });
-        }
-        res.json(results);
-    });
-});
-
 app.get('/bagagem', (req, res) => {
     const { clima, perfil, duracao } = req.query;
     const dias = parseInt(duracao) || 1;
@@ -552,7 +530,7 @@ app.delete('/admin/estabelecimentos/:id', verificarAdmin, (req, res) => {
 app.get('/checklist/:idUsuario', (req, res) => {
     const { idUsuario } = req.params;
     connection.query(
-        'SELECT * FROM checklist_item WHERE id_usuario = ? ORDER BY concluido ASC, id_item DESC',
+        'SELECT * FROM checklist_bagagem WHERE id_usuario = ? ORDER BY concluido ASC, id_item DESC',
         [idUsuario],
         (err, rows) => {
             if (err) {
@@ -618,7 +596,7 @@ app.post('/checklist/gerar', (req, res) => {
     const inserirItens = () => {
         const values = itensBase.map(item => [idUsuario, item.nome, item.qtd, item.cat, 0]);
         connection.query(
-            'INSERT INTO checklist_item (id_usuario, nome_item, quantidade, categoria, concluido) VALUES ?',
+            'INSERT INTO checklist_bagagem (id_usuario, nome_item, quantidade, categoria, concluido) VALUES ?',
             [values],
             (err) => {
                 if (err) {
@@ -631,7 +609,7 @@ app.post('/checklist/gerar', (req, res) => {
     };
 
     if (limparAnteriores) {
-        connection.query('DELETE FROM checklist_item WHERE id_usuario = ?', [idUsuario], () => inserirItens());
+        connection.query('DELETE FROM checklist_bagagem WHERE id_usuario = ?', [idUsuario], () => inserirItens());
     } else {
         inserirItens();
     }
@@ -643,7 +621,7 @@ app.post('/checklist', (req, res) => {
         return res.status(400).json({ erro: 'Informe o nome do item.' });
     }
     connection.query(
-        'INSERT INTO checklist_item (id_usuario, nome_item, quantidade, categoria, concluido) VALUES (?, ?, ?, "manual", 0)',
+        'INSERT INTO checklist_bagagem (id_usuario, nome_item, quantidade, categoria, concluido) VALUES (?, ?, ?, "manual", 0)',
         [idUsuario, nome_item, Math.max(1, parseInt(quantidade, 10) || 1)],
         (err) => {
             if (err) {
@@ -659,7 +637,7 @@ app.patch('/checklist/:idItem', (req, res) => {
     const { idItem } = req.params;
     const { concluido } = req.body;
     connection.query(
-        'UPDATE checklist_item SET concluido = ? WHERE id_item = ?',
+        'UPDATE checklist_bagagem SET concluido = ? WHERE id_item = ?',
         [concluido ? 1 : 0, idItem],
         (err) => {
             if (err) return res.status(500).json({ erro: 'Erro ao atualizar item.' });
@@ -670,7 +648,7 @@ app.patch('/checklist/:idItem', (req, res) => {
 
 app.delete('/checklist/:idItem', (req, res) => {
     const { idItem } = req.params;
-    connection.query('DELETE FROM checklist_item WHERE id_item = ?', [idItem], (err) => {
+    connection.query('DELETE FROM checklist_bagagem WHERE id_item = ?', [idItem], (err) => {
         if (err) return res.status(500).json({ erro: 'Erro ao remover item.' });
         res.json({ mensagem: 'Removido!' });
     });
