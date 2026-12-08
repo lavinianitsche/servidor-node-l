@@ -66,12 +66,12 @@ connection.connect((err) => {
 
     connection.query(`
         CREATE TABLE IF NOT EXISTS checklist_bagagem (
-            id_item INT AUTO_INCREMENT PRIMARY KEY,
-            id_usuario INT NOT NULL,
+            id_checklist_item INT AUTO_INCREMENT PRIMARY KEY,
+            id_viagem INT NOT NULL,
             nome_item VARCHAR(120) NOT NULL,
-            quantidade INT NOT NULL DEFAULT 1,
-            categoria VARCHAR(50) DEFAULT 'geral',
-            concluido TINYINT(1) NOT NULL DEFAULT 0
+            item_checado TINYINT(1) NOT NULL DEFAULT 0,
+            incluso_manualmente TINYINT(1) NOT NULL DEFAULT 0,
+            FOREIGN KEY (id_viagem) REFERENCES viagem(id_viagem) ON DELETE CASCADE
         )
     `);
 });
@@ -454,63 +454,109 @@ app.delete('/admin/estabelecimentos/:id', verificarAdmin, (req, res) => {
     });
 });
 
-// ROTAS DO CHECKLIST (Mantidas baseadas na tabela checklist_bagagem que você tem no server)
-app.get('/checklist/:idUsuario', (req, res) => {
+app.get('/checklist/:idUsuario', async (req, res) => {
     const { idUsuario } = req.params;
-    connection.query('SELECT * FROM checklist_bagagem WHERE id_usuario = ? ORDER BY concluido ASC, id_item DESC', [idUsuario], (err, rows) => {
-        if (err) return res.status(500).json({ erro: 'Erro ao carregar checklist.' });
+    const db = connection.promise();
+
+    try {
+        // 1. Busca a viagem ativa do usuário
+        const [viagens] = await db.query('SELECT id_viagem FROM viagem WHERE id_viajante = ? AND ativa = 1 LIMIT 1', [idUsuario]);
+        
+        // Se não tiver viagem ativa, o checklist é vazio
+        if (viagens.length === 0) {
+            return res.json([]); 
+        }
+
+        // 2. Busca o checklist dessa viagem
+        const [rows] = await db.query(
+            'SELECT * FROM checklist_bagagem WHERE id_viagem = ? ORDER BY item_checado ASC, id_checklist_item DESC', 
+            [viagens[0].id_viagem]
+        );
+        
         res.json(rows);
-    });
+    } catch (err) {
+        console.error('Erro ao buscar checklist:', err);
+        res.status(500).json({ erro: 'Erro ao carregar checklist.' });
+    }
 });
 
-app.post('/checklist/gerar', (req, res) => {
+app.post('/checklist/gerar', async (req, res) => {
     const { idUsuario, dias, clima, perfil, limparAnteriores } = req.body;
     const qtdDias = Math.max(1, parseInt(dias, 10) || 3);
     if (!idUsuario) return res.status(400).json({ erro: 'Usuário não identificado.' });
 
-    const itensBase = [
-        { nome: 'Documento com foto', qtd: 1, cat: 'documentos' },
-        { nome: 'Carregador e powerbank', qtd: 1, cat: 'eletronicos' },
-        { nome: 'Kit higiene', qtd: 1, cat: 'higiene' },
-        { nome: 'Roupas íntimas', qtd: qtdDias + 1, cat: 'vestuario' }
-    ];
+    const db = connection.promise();
+    try {
+        const [viagens] = await db.query('SELECT id_viagem FROM viagem WHERE id_viajante = ? AND ativa = 1 LIMIT 1', [idUsuario]);
+        if (viagens.length === 0) {
+            return res.status(400).json({ erro: 'Você precisa de uma viagem ativa para gerar o checklist.' });
+        }
+        const idViagem = viagens[0].id_viagem;
 
-    const inserirItens = () => {
-        const values = itensBase.map(item => [idUsuario, item.nome, item.qtd, item.cat, 0]);
-        connection.query('INSERT INTO checklist_bagagem (id_usuario, nome_item, quantidade, categoria, concluido) VALUES ?', [values], (err) => {
-            if (err) return res.status(500).json({ erro: 'Erro no banco: ' + err.message });
+        const itensBase = [
+            { nome: 'Documento com foto', cat: 'documentos' },
+            { nome: 'Carregador e powerbank', cat: 'eletronicos' },
+            { nome: 'Kit higiene', cat: 'higiene' },
+            { nome: 'Roupas íntimas', cat: 'vestuario' }
+        ];
+
+        const inserirItens = async () => {
+            if (limparAnteriores) {
+                await db.query('DELETE FROM checklist_bagagem WHERE id_viagem = ?', [idViagem]);
+            }
+            // O DER exige id_viagem, nome_item e item_checado
+            const values = itensBase.map(item => [idViagem, item.nome, 0]); 
+            await db.query('INSERT INTO checklist_bagagem (id_viagem, nome_item, item_checado) VALUES ?', [values]);
             res.status(201).json({ mensagem: 'Lista gerada!' });
-        });
-    };
+        };
 
-    if (limparAnteriores) {
-        connection.query('DELETE FROM checklist_bagagem WHERE id_usuario = ?', [idUsuario], () => inserirItens());
-    } else {
-        inserirItens();
+        await inserirItens();
+
+    } catch (err) {
+        console.error('Erro ao gerar checklist:', err);
+        res.status(500).json({ erro: 'Erro no banco: ' + err.message });
     }
 });
 
-app.post('/checklist', (req, res) => {
-    const { idUsuario, nome_item, quantidade } = req.body;
+app.post('/checklist', async (req, res) => {
+    const { idUsuario, nome_item } = req.body;
     if (!idUsuario || !nome_item) return res.status(400).json({ erro: 'Informe o nome do item.' });
-    connection.query('INSERT INTO checklist_bagagem (id_usuario, nome_item, quantidade, categoria, concluido) VALUES (?, ?, ?, "manual", 0)', [idUsuario, nome_item, Math.max(1, parseInt(quantidade, 10) || 1)], (err) => {
-        if (err) return res.status(500).json({ erro: 'Erro no banco.' });
+
+    const db = connection.promise();
+    try {
+        const [viagens] = await db.query('SELECT id_viagem FROM viagem WHERE id_viajante = ? AND ativa = 1 LIMIT 1', [idUsuario]);
+        if (viagens.length === 0) {
+            return res.status(400).json({ erro: 'Você precisa de uma viagem ativa.' });
+        }
+
+        await db.query(
+            'INSERT INTO checklist_bagagem (id_viagem, nome_item, item_checado, incluso_manualmente) VALUES (?, ?, 0, 1)', 
+            [viagens[0].id_viagem, nome_item]
+        );
         res.status(201).json({ mensagem: 'Item adicionado!' });
-    });
+    } catch (err) {
+        console.error('Erro ao adicionar item:', err);
+        res.status(500).json({ erro: 'Erro no banco.' });
+    }
 });
 
 app.patch('/checklist/:idItem', (req, res) => {
     const { idItem } = req.params;
-    const { concluido } = req.body;
-    connection.query('UPDATE checklist_bagagem SET concluido = ? WHERE id_item = ?', [concluido ? 1 : 0, idItem], (err) => {
-        if (err) return res.status(500).json({ erro: 'Erro ao atualizar item.' });
-        res.json({ mensagem: 'Atualizado!' });
-    });
+    const { item_checado } = req.body;
+    
+    connection.query(
+        'UPDATE checklist_bagagem SET item_checado = ? WHERE id_checklist_item = ?', 
+        [item_checado ? 1 : 0, idItem], 
+        (err) => {
+            if (err) return res.status(500).json({ erro: 'Erro ao atualizar item.' });
+            res.json({ mensagem: 'Atualizado!' });
+        }
+    );
 });
 
 app.delete('/checklist/:idItem', (req, res) => {
     const { idItem } = req.params;
-    connection.query('DELETE FROM checklist_bagagem WHERE id_item = ?', [idItem], (err) => {
+    connection.query('DELETE FROM checklist_bagagem WHERE id_checklist_item = ?', [idItem], (err) => {
         if (err) return res.status(500).json({ erro: 'Erro ao remover item.' });
         res.json({ mensagem: 'Removido!' });
     });
