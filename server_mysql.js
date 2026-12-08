@@ -23,21 +23,6 @@ connection.connect((err) => {
     }
     console.log('conectado ao mysql com sucesso!');
 
-    const createTableBagagemQuery = `
-      CREATE TABLE IF NOT EXISTS itens_bagagem (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        nome_item VARCHAR(255) NOT NULL,
-        clima VARCHAR(50),
-        perfil VARCHAR(50),
-        quantidade_por_dia INT DEFAULT 1
-      )`;
-    connection.query(createTableBagagemQuery, (err) => {
-        if (err) {
-            console.error('erro ao criar tabela: ', err.stack);
-            return;
-        }
-    });
-
     const createTableEstabelecimento = `
       CREATE TABLE IF NOT EXISTS estabelecimento(
         id_estabelecimento INT AUTO_INCREMENT PRIMARY KEY,
@@ -67,8 +52,8 @@ connection.connect((err) => {
         if (rows.length === 0) {
             const hashAdmin = await bcrypt.hash('adminlaviair04', 12);
             const sqlAdmin = `
-                INSERT INTO usuario (nome, email, senha_hash, data_nascimento, maior_idade, tipo_usuario, consentimento_lgpd_geo)
-                VALUES (?, ?, ?, ?, 1, 'admin', 0)
+                INSERT INTO usuario (nome, email, senha_hash, data_nascimento, eh_maior_idade, tipo_perfil, consentimento_lgpd_geo)
+                VALUES (?, ?, ?, ?, 1, 'administrador', 0)
             `;
             connection.query(sqlAdmin, ['Administrador LaviAir', emailAdmin, hashAdmin, '1995-01-01'], (errInsert) => {
                 if (errInsert) {
@@ -136,7 +121,7 @@ app.post('/cadastro', async (req, res) => {
 
         async function realizarInsercao(responsavelId) {
             const senhaHasheada = await bcrypt.hash(senha, 12);
-            const query = 'insert into usuario (nome, email, senha_hash, data_nascimento, maior_idade, id_responsavel_legal, consentimento_lgpd_geo) values (?, ?, ?, ?, ?, ?, ?)';
+            const query = 'insert into usuario (nome, email, senha_hash, data_nascimento, eh_maior_idade, id_responsavel_legal, consentimento_lgpd_geo) values (?, ?, ?, ?, ?, ?, ?)';
             
             connection.query(
                 query, 
@@ -167,7 +152,7 @@ app.post('/login', (req, res) => {
         return res.status(400).json({ erro: 'preencha todos os campos' });
     }
 
-    const query = 'SELECT id_usuario, nome, email, senha_hash, tipo_usuario FROM usuario WHERE email = ?';
+    const query = 'SELECT id_usuario, nome, email, senha_hash, tipo_perfil FROM usuario WHERE email = ?';
     
     connection.query(query, [email], async (err, results) => {
         if (err) {
@@ -194,7 +179,7 @@ app.post('/login', (req, res) => {
                     id: usuarioEncontrado.id_usuario,
                     nome: usuarioEncontrado.nome,
                     email: usuarioEncontrado.email,
-                    tipo: usuarioEncontrado.tipo_usuario // || 'viajante'
+                    tipo: usuarioEncontrado.tipo_perfil 
                 }
             });
 
@@ -210,7 +195,7 @@ app.get('/home/:idUsuario', async (req, res) => {
     const db = connection.promise();
 
     try {
-        const [users] = await db.query('select nome, maior_idade from usuario where id_usuario = ?', [idUsuario]);
+        const [users] = await db.query('select nome, eh_maior_idade from usuario where id_usuario = ?', [idUsuario]);
         if (users.length === 0) {
             return res.status(404).json({ erro: 'usuário não encontrado' });
         }
@@ -228,7 +213,7 @@ app.get('/home/:idUsuario', async (req, res) => {
 
         if (viagens.length === 0) {
             return res.json({
-                usuario: { nome: u.nome, maiorIdade: Boolean(u.maior_idade) },
+                usuario: { nome: u.nome, maiorIdade: Boolean(u.eh_maior_idade) },
                 viagem: null,
                 checklist: { total: 0, marcados: 0 },
                 reembolsos: { emAnalise: 0 },
@@ -270,7 +255,7 @@ app.get('/home/:idUsuario', async (req, res) => {
         res.json({
             usuario: {
                 nome: u.nome,
-                maiorIdade: Boolean(u.maior_idade)
+                maiorIdade: Boolean(u.eh_maior_idade)
             },
             viagem: {
                 destino: v.destino_cidade,
@@ -306,26 +291,6 @@ function formatarData(d) {
     return `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
 }
 
-app.get('/bagagem', (req, res) => {
-    const { clima, perfil, duracao } = req.query;
-    const dias = parseInt(duracao) || 1;
-
-    const query = 'SELECT nome_item, quantidade_por_dia FROM itens_bagagem WHERE clima = ? OR perfil = ?';
-
-    connection.query(query, [clima, perfil], (err, results) => {
-        if (err) {
-            return res.status(500).json({ erro: 'erro ao gerar lista de bagagem' });
-        }
-
-        const listaFinal = results.map(item => ({
-            item: item.nome_item,
-            quantidade: item.quantidade_por_dia * dias
-        }));
-
-        res.json(listaFinal);
-    });
-});
-
 app.get('/estabelecimentos', (req, res) => {
     const { faixa_preco, categoria } = req.query;
 
@@ -359,10 +324,10 @@ function verificarAdmin(req, res, next) {
     }
 
     connection.query(
-        'SELECT tipo_usuario FROM usuario WHERE id_usuario = ?',
+        'SELECT tipo_perfil FROM usuario WHERE id_usuario = ?',
         [idAdmin],
         (err, results) => {
-            if (err || results.length === 0 || results[0].tipo_usuario !== 'admin') {
+            if (err || results.length === 0 || results[0].tipo_perfil !== 'administrador') {
                 return res.status(403).json({ erro: 'Acesso negado. Restrito a administradores.' });
             }
             next();
@@ -373,23 +338,20 @@ function verificarAdmin(req, res, next) {
 app.get('/admin/dashboard', verificarAdmin, async (req, res) => {
     const db = connection.promise();
     try {
-        // 1. Busca estabelecimentos
         const [estabelecimentos] = await db.query(
             'SELECT id_estabelecimento, nome, categoria, faixa_preco, avaliacao_media, horario_abertura, horario_fechamento, ativo FROM estabelecimento ORDER BY id_estabelecimento DESC'
         );
 
-        // 2. Busca métricas de usuários
         const [usuarios] = await db.query(
-            'SELECT COUNT(*) AS total, SUM(CASE WHEN maior_idade = 0 THEN 1 ELSE 0 END) AS menores FROM usuario WHERE tipo_usuario = "viajante"'
+            'SELECT COUNT(*) AS total, SUM(CASE WHEN eh_maior_idade = 0 THEN 1 ELSE 0 END) AS menores FROM usuario WHERE tipo_perfil = "viajante_solo" OR tipo_perfil = "viajante_dependente"'
         );
 
-        // 3. Busca reembolsos com fallback seguro caso a tabela/colunas ainda não estejam populadas
         let reembolsos = [];
         try {
             const [rowsReembolsos] = await db.query(`
                 SELECT r.id_reembolso,
-                       COALESCE(r.motivo, r.descricao, 'Solicitação de reembolso') AS motivo,
-                       COALESCE(r.valor_solicitado, r.valor, 0) AS valor_solicitado,
+                       r.descricao_incidente AS motivo,
+                       r.valor_total_pleiteado AS valor_solicitado,
                        r.status,
                        u.nome AS nome_viajante,
                        v.destino_cidade
@@ -401,13 +363,12 @@ app.get('/admin/dashboard', verificarAdmin, async (req, res) => {
             reembolsos = rowsReembolsos;
         } catch (errReemb) {
             console.warn('Aviso ao consultar solicitacao_reembolso:', errReemb.message);
-            // Tenta consulta simples sem JOIN caso a estrutura da tabela seja diferente
             try {
                 const [simples] = await db.query('SELECT * FROM solicitacao_reembolso');
                 reembolsos = simples.map(r => ({
                     id_reembolso: r.id_reembolso || r.id,
-                    motivo: r.motivo || r.descricao || 'Incidente registrado',
-                    valor_solicitado: Number(r.valor_solicitado || r.valor || 0),
+                    motivo: r.descricao_incidente || 'Incidente registrado',
+                    valor_solicitado: Number(r.valor_total_pleiteado || 0),
                     status: r.status || 'pendente',
                     nome_viajante: 'Viajante',
                     destino_cidade: 'Viagem'
@@ -433,21 +394,15 @@ app.get('/admin/dashboard', verificarAdmin, async (req, res) => {
     }
 });
 
+// ROTAS DE ADMINISTRAÇÃO (CRUD de Estabelecimentos e Reembolsos)
 app.post('/admin/estabelecimentos', verificarAdmin, (req, res) => {
     const { nome, categoria, faixa_preco, latitude, longitude, horario_abertura, horario_fechamento } = req.body;
-
     if (!nome || !categoria || !faixa_preco) {
         return res.status(400).json({ erro: 'Nome, categoria e faixa de preço são obrigatórios.' });
     }
-
     const lat = latitude || -25.4284;
     const lng = longitude || -49.2733;
-
-    const sql = `
-        INSERT INTO estabelecimento (nome, categoria, faixa_preco, avaliacao_media, latitude, longitude, horario_abertura, horario_fechamento, ativo)
-        VALUES (?, ?, ?, 5.00, ?, ?, ?, ?, true)
-    `;
-
+    const sql = `INSERT INTO estabelecimento (nome, categoria, faixa_preco, avaliacao_media, latitude, longitude, horario_abertura, horario_fechamento, ativo) VALUES (?, ?, ?, 5.00, ?, ?, ?, ?, true)`;
     connection.query(sql, [nome, categoria, faixa_preco, lat, lng, horario_abertura || '08:00', horario_fechamento || '22:00'], (err, result) => {
         if (err) {
             console.error('Erro ao criar estabelecimento:', err);
@@ -460,150 +415,72 @@ app.post('/admin/estabelecimentos', verificarAdmin, (req, res) => {
 app.patch('/admin/estabelecimentos/:id/status', verificarAdmin, (req, res) => {
     const { id } = req.params;
     const { ativo } = req.body;
-
     connection.query('UPDATE estabelecimento SET ativo = ? WHERE id_estabelecimento = ?', [ativo ? 1 : 0, id], (err) => {
-        if (err) {
-            return res.status(500).json({ erro: 'Erro ao atualizar status do estabelecimento.' });
-        }
+        if (err) return res.status(500).json({ erro: 'Erro ao atualizar status do estabelecimento.' });
         res.json({ mensagem: 'Status atualizado com sucesso!' });
     });
 });
 
 app.patch('/admin/reembolsos/:id', verificarAdmin, (req, res) => {
     const { id } = req.params;
-    const { status } = req.body; // 'aprovado', 'rejeitado' ou 'em_analise'
-
+    const { status } = req.body;
     if (!['aprovado', 'rejeitado', 'em_analise'].includes(status)) {
         return res.status(400).json({ erro: 'Status inválido.' });
     }
-
     connection.query('UPDATE solicitacao_reembolso SET status = ? WHERE id_reembolso = ?', [status, id], (err) => {
-        if (err) {
-            return res.status(500).json({ erro: 'Erro ao atualizar solicitação de reembolso.' });
-        }
+        if (err) return res.status(500).json({ erro: 'Erro ao atualizar solicitação de reembolso.' });
         res.json({ mensagem: `Solicitação marcada como ${status}.` });
     });
 });
 
-// Editar dados do estabelecimento (Nome, Categoria, Faixa de Preço e Horários)
 app.put('/admin/estabelecimentos/:id', verificarAdmin, (req, res) => {
     const { id } = req.params;
     const { nome, categoria, faixa_preco, horario_abertura, horario_fechamento } = req.body;
-
     if (!nome || !categoria || !faixa_preco) {
         return res.status(400).json({ erro: 'Nome, categoria e faixa de preço são obrigatórios.' });
     }
-
-    const sql = `
-        UPDATE estabelecimento 
-        SET nome = ?, categoria = ?, faixa_preco = ?, horario_abertura = ?, horario_fechamento = ?
-        WHERE id_estabelecimento = ?
-    `;
-
-    connection.query(
-        sql,
-        [nome, categoria, faixa_preco, horario_abertura || '08:00', horario_fechamento || '22:00', id],
-        (err) => {
-            if (err) {
-                console.error('Erro ao editar estabelecimento:', err);
-                return res.status(500).json({ erro: 'Erro ao atualizar estabelecimento.' });
-            }
-            res.json({ mensagem: 'Estabelecimento atualizado com sucesso!' });
-        }
-    );
+    const sql = `UPDATE estabelecimento SET nome = ?, categoria = ?, faixa_preco = ?, horario_abertura = ?, horario_fechamento = ? WHERE id_estabelecimento = ?`;
+    connection.query(sql, [nome, categoria, faixa_preco, horario_abertura || '08:00', horario_fechamento || '22:00', id], (err) => {
+        if (err) return res.status(500).json({ erro: 'Erro ao atualizar estabelecimento.' });
+        res.json({ mensagem: 'Estabelecimento atualizado com sucesso!' });
+    });
 });
 
 app.delete('/admin/estabelecimentos/:id', verificarAdmin, (req, res) => {
     const { id } = req.params;
-
     connection.query('DELETE FROM estabelecimento WHERE id_estabelecimento = ?', [id], (err) => {
-        if (err) {
-            console.error('Erro ao excluir estabelecimento:', err);
-            return res.status(500).json({ erro: 'Erro ao remover estabelecimento. Verifique se há avaliações vinculadas.' });
-        }
+        if (err) return res.status(500).json({ erro: 'Erro ao remover estabelecimento.' });
         res.json({ mensagem: 'Estabelecimento removido com sucesso!' });
     });
 });
 
+// ROTAS DO CHECKLIST (Mantidas baseadas na tabela checklist_bagagem que você tem no server)
 app.get('/checklist/:idUsuario', (req, res) => {
     const { idUsuario } = req.params;
-    connection.query(
-        'SELECT * FROM checklist_bagagem WHERE id_usuario = ? ORDER BY concluido ASC, id_item DESC',
-        [idUsuario],
-        (err, rows) => {
-            if (err) {
-                console.error('Erro ao buscar checklist:', err);
-                return res.status(500).json({ erro: 'Erro ao carregar checklist.' });
-            }
-            res.json(rows);
-        }
-    );
+    connection.query('SELECT * FROM checklist_bagagem WHERE id_usuario = ? ORDER BY concluido ASC, id_item DESC', [idUsuario], (err, rows) => {
+        if (err) return res.status(500).json({ erro: 'Erro ao carregar checklist.' });
+        res.json(rows);
+    });
 });
 
 app.post('/checklist/gerar', (req, res) => {
     const { idUsuario, dias, clima, perfil, limparAnteriores } = req.body;
     const qtdDias = Math.max(1, parseInt(dias, 10) || 3);
-
-    if (!idUsuario) {
-        return res.status(400).json({ erro: 'Usuário não identificado.' });
-    }
+    if (!idUsuario) return res.status(400).json({ erro: 'Usuário não identificado.' });
 
     const itensBase = [
-        { nome: 'Documento com foto (RG/CNH/Passaporte)', qtd: 1, cat: 'documentos' },
-        { nome: 'Carregador de celular e powerbank', qtd: 1, cat: 'eletronicos' },
-        { nome: 'Kit higiene pessoal (escova, pasta, desodorante)', qtd: 1, cat: 'higiene' },
-        { nome: 'Trocas de roupa íntima e meias', qtd: qtdDias + 1, cat: 'vestuario' },
-        { nome: 'Camisetas / blusas básicas', qtd: qtdDias, cat: 'vestuario' },
-        { nome: 'Calças / bermudas', qtd: Math.ceil(qtdDias / 2), cat: 'vestuario' }
+        { nome: 'Documento com foto', qtd: 1, cat: 'documentos' },
+        { nome: 'Carregador e powerbank', qtd: 1, cat: 'eletronicos' },
+        { nome: 'Kit higiene', qtd: 1, cat: 'higiene' },
+        { nome: 'Roupas íntimas', qtd: qtdDias + 1, cat: 'vestuario' }
     ];
-
-    if (clima === 'frio') {
-        itensBase.push(
-            { nome: 'Casaco pesado / jaqueta térmica', qtd: Math.max(1, Math.ceil(qtdDias / 3)), cat: 'clima' },
-            { nome: 'Blusa de segunda pele / tricô', qtd: Math.ceil(qtdDias / 2), cat: 'clima' }
-        );
-    } else if (clima === 'calor') {
-        itensBase.push(
-            { nome: 'Protetor solar e óculos de sol', qtd: 1, cat: 'clima' },
-            { nome: 'Roupa de banho / chinelo', qtd: 1, cat: 'clima' }
-        );
-    } else {
-        itensBase.push(
-            { nome: 'Corta-vento ou moletom leve', qtd: 1, cat: 'clima' },
-            { nome: 'Guarda-chuva compacto', qtd: 1, cat: 'clima' }
-        );
-    }
-
-    if (perfil === 'trabalho') {
-        itensBase.push(
-            { nome: 'Notebook e carregador', qtd: 1, cat: 'perfil' },
-            { nome: 'Roupa social / alinhada', qtd: Math.ceil(qtdDias / 2), cat: 'perfil' }
-        );
-    } else if (perfil === 'aventura') {
-        itensBase.push(
-            { nome: 'Tênis confortável para trilha/caminhada', qtd: 1, cat: 'perfil' },
-            { nome: 'Garrafa térmica e repelente', qtd: 1, cat: 'perfil' }
-        );
-    } else {
-        itensBase.push(
-            { nome: 'Tênis confortável para passeios', qtd: 1, cat: 'perfil' },
-            { nome: 'Mochila pequena para o dia a dia', qtd: 1, cat: 'perfil' }
-        );
-    }
 
     const inserirItens = () => {
         const values = itensBase.map(item => [idUsuario, item.nome, item.qtd, item.cat, 0]);
-        connection.query(
-            'INSERT INTO checklist_bagagem (id_usuario, nome_item, quantidade, categoria, concluido) VALUES ?',
-            [values],
-            (err) => {
-                if (err) {
-                    console.error('Erro checklist:', err);
-                    return res.status(500).json({ erro: 'Erro no banco: ' + err.message });
-                }
-                res.status(201).json({ mensagem: 'Lista de bagagem gerada com sucesso!' });
-            }
-        );
+        connection.query('INSERT INTO checklist_bagagem (id_usuario, nome_item, quantidade, categoria, concluido) VALUES ?', [values], (err) => {
+            if (err) return res.status(500).json({ erro: 'Erro no banco: ' + err.message });
+            res.status(201).json({ mensagem: 'Lista gerada!' });
+        });
     };
 
     if (limparAnteriores) {
@@ -615,33 +492,20 @@ app.post('/checklist/gerar', (req, res) => {
 
 app.post('/checklist', (req, res) => {
     const { idUsuario, nome_item, quantidade } = req.body;
-    if (!idUsuario || !nome_item) {
-        return res.status(400).json({ erro: 'Informe o nome do item.' });
-    }
-    connection.query(
-        'INSERT INTO checklist_bagagem (id_usuario, nome_item, quantidade, categoria, concluido) VALUES (?, ?, ?, "manual", 0)',
-        [idUsuario, nome_item, Math.max(1, parseInt(quantidade, 10) || 1)],
-        (err) => {
-            if (err) {
-                console.error('Erro checklist:', err);
-                return res.status(500).json({ erro: 'Erro no banco: ' + err.message });
-            }
-            res.status(201).json({ mensagem: 'Item adicionado!' });
-        }
-    );
+    if (!idUsuario || !nome_item) return res.status(400).json({ erro: 'Informe o nome do item.' });
+    connection.query('INSERT INTO checklist_bagagem (id_usuario, nome_item, quantidade, categoria, concluido) VALUES (?, ?, ?, "manual", 0)', [idUsuario, nome_item, Math.max(1, parseInt(quantidade, 10) || 1)], (err) => {
+        if (err) return res.status(500).json({ erro: 'Erro no banco.' });
+        res.status(201).json({ mensagem: 'Item adicionado!' });
+    });
 });
 
 app.patch('/checklist/:idItem', (req, res) => {
     const { idItem } = req.params;
     const { concluido } = req.body;
-    connection.query(
-        'UPDATE checklist_bagagem SET concluido = ? WHERE id_item = ?',
-        [concluido ? 1 : 0, idItem],
-        (err) => {
-            if (err) return res.status(500).json({ erro: 'Erro ao atualizar item.' });
-            res.json({ mensagem: 'Atualizado!' });
-        }
-    );
+    connection.query('UPDATE checklist_bagagem SET concluido = ? WHERE id_item = ?', [concluido ? 1 : 0, idItem], (err) => {
+        if (err) return res.status(500).json({ erro: 'Erro ao atualizar item.' });
+        res.json({ mensagem: 'Atualizado!' });
+    });
 });
 
 app.delete('/checklist/:idItem', (req, res) => {
@@ -653,5 +517,5 @@ app.delete('/checklist/:idItem', (req, res) => {
 });
 
 app.listen(port, '0.0.0.0', () => {
-    console.log(`servidor rodando em http://localhost:${port}/ e http://127.0.0.1:${port}/`);
+    console.log(`Servidor rodando em http://localhost:${port}/`);
 });
