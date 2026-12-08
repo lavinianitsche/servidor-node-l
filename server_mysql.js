@@ -18,10 +18,10 @@ const connection = mysql.createConnection({
 
 connection.connect((err) => {
     if (err) {
-        console.error('erro ao conectar ao mysql: ', err.stack);
+        console.error('Erro ao conectar ao mysql: ', err.stack);
         return;
     }
-    console.log('conectado ao mysql com sucesso!');
+    console.log('Conectado ao mysql com sucesso!');
 
     const createTableEstabelecimento = `
       CREATE TABLE IF NOT EXISTS estabelecimento(
@@ -38,7 +38,7 @@ connection.connect((err) => {
       )`;
     connection.query(createTableEstabelecimento, (err) => {
         if (err) {
-            console.error('erro ao criar tabela: ', err.stack);
+            console.error('Erro ao criar tabela: ', err.stack);
             return;
         }
     });
@@ -91,7 +91,7 @@ app.post('/cadastro', async (req, res) => {
     const { nome, email, senha, dataNascimento, emailResponsavel, consentimentoGeo } = req.body;
 
     if (!nome || !email || !senha || !dataNascimento) {
-        return res.status(400).json({ erro: 'preencha todos os campos obrigatórios' });
+        return res.status(400).json({ erro: 'Preencha todos os campos obrigatórios.' });
     }
 
     try {
@@ -100,16 +100,16 @@ app.post('/cadastro', async (req, res) => {
 
         if (maiorIdade === 0) {
             if (!emailResponsavel) {
-                return res.status(400).json({ erro: 'menores de idade necessitam obrigatoriamente do e-mail do responsável legal' });
+                return res.status(400).json({ erro: 'Menores de idade necessitam obrigatoriamente do e-mail do responsável legal.' });
             }
 
-            const queryBusca = 'select id_usuario from usuario where email = ?';
+            const queryBusca = 'SELECT id_usuario FROM usuario WHERE email = ?';
             connection.query(queryBusca, [emailResponsavel], async (errBusca, resultadosBusca) => {
                 if (errBusca) {
-                    return res.status(500).json({ erro: 'erro interno ao validar responsável' });
+                    return res.status(500).json({ erro: 'Erro interno ao validar responsável.' });
                 }
                 if (resultadosBusca.length === 0) {
-                    return res.status(400).json({ erro: 'e-mail do responsável legal não encontrado no sistema' });
+                    return res.status(400).json({ erro: 'E-mail do responsável legal não encontrado no sistema.' });
                 }
 
                 idResponsavelLegal = resultadosBusca[0].id_usuario;
@@ -121,27 +121,27 @@ app.post('/cadastro', async (req, res) => {
 
         async function realizarInsercao(responsavelId) {
             const senhaHasheada = await bcrypt.hash(senha, 12);
-            const query = 'insert into usuario (nome, email, senha_hash, data_nascimento, eh_maior_idade, id_responsavel_legal, consentimento_lgpd_geo) values (?, ?, ?, ?, ?, ?, ?)';
+            const query = 'INSERT INTO usuario (nome, email, senha_hash, data_nascimento, eh_maior_idade, id_responsavel_legal, consentimento_lgpd_geo) VALUES (?, ?, ?, ?, ?, ?, ?)';
             
             connection.query(
                 query, 
                 [nome, email, senhaHasheada, dataNascimento, maiorIdade, responsavelId, consentimentoGeo ? 1 : 0], 
                 (err, result) => {
                     if (err) {
-                        console.error("erro do mysql no cadastro:", err);
+                        console.error("Erro do mysql no cadastro:", err);
                         if (err.code === 'ER_DUP_ENTRY') {
-                            return res.status(409).json({ erro: 'email já cadastrado' });
+                            return res.status(409).json({ erro: 'E-mail já cadastrado.' });
                         }
-                        return res.status(500).json({ erro: 'erro ao cadastrar no banco' });
+                        return res.status(500).json({ erro: 'Erro ao cadastrar no banco.' });
                     }
-                    res.status(201).json({ id: result.insertId, nome, email, mensagem: "usuário cadastrado com sucesso!" });
+                    res.status(201).json({ id: result.insertId, nome, email, mensagem: "Usuário cadastrado com sucesso!" });
                 }
             );
         }
 
     } catch (erro) {
-        console.error("erro interno no servidor:", erro);
-        return res.status(500).json({ erro: 'erro interno no servidor' });
+        console.error("Erro interno no servidor:", erro);
+        return res.status(500).json({ erro: 'Erro interno no servidor.' });
     }
 });
 
@@ -149,19 +149,19 @@ app.post('/login', (req, res) => {
     const { email, senha } = req.body;
 
     if (!email || !senha) {
-        return res.status(400).json({ erro: 'preencha todos os campos' });
+        return res.status(400).json({ erro: 'Preencha todos os campos.' });
     }
 
     const query = 'SELECT id_usuario, nome, email, senha_hash, tipo_perfil FROM usuario WHERE email = ?';
     
     connection.query(query, [email], async (err, results) => {
         if (err) {
-            console.error("erro do mysql no login:", err);
-            return res.status(500).json({ erro: 'erro ao fazer login' });
+            console.error("Erro do mysql no login:", err);
+            return res.status(500).json({ erro: 'Erro ao fazer login.' });
         }
         
         if (results.length === 0) {
-            return res.status(401).json({ erro: 'email ou senha inválidos' });
+            return res.status(401).json({ erro: 'E-mail ou senha inválidos.' });
         }
 
         const usuarioEncontrado = results[0];
@@ -170,11 +170,11 @@ app.post('/login', (req, res) => {
             const senhaCorreta = await bcrypt.compare(senha, usuarioEncontrado.senha_hash);
 
             if (!senhaCorreta) {
-                return res.status(401).json({ erro: 'email ou senha inválidos' });
+                return res.status(401).json({ erro: 'E-mail ou senha inválidos.' });
             }
 
             res.json({ 
-                mensagem: 'login ok', 
+                mensagem: 'Login ok', 
                 usuario: {
                     id: usuarioEncontrado.id_usuario,
                     nome: usuarioEncontrado.nome,
@@ -184,8 +184,8 @@ app.post('/login', (req, res) => {
             });
 
         } catch (erro) {
-            console.error("erro no comparar senhas:", erro);
-            return res.status(500).json({ erro: 'erro interno ao validar senha' });
+            console.error("Erro no comparar senhas:", erro);
+            return res.status(500).json({ erro: 'Erro interno ao validar senha.' });
         }
     });
 });
@@ -195,19 +195,19 @@ app.get('/home/:idUsuario', async (req, res) => {
     const db = connection.promise();
 
     try {
-        const [users] = await db.query('select nome, eh_maior_idade from usuario where id_usuario = ?', [idUsuario]);
+        const [users] = await db.query('SELECT nome, eh_maior_idade FROM usuario WHERE id_usuario = ?', [idUsuario]);
         if (users.length === 0) {
-            return res.status(404).json({ erro: 'usuário não encontrado' });
+            return res.status(404).json({ erro: 'Usuário não encontrado.' });
         }
         const u = users[0];
 
         const [viagens] = await db.query(
-            `select id_viagem, titulo_viagem, destino_cidade, destino_pais,
+            `SELECT id_viagem, titulo_viagem, destino_cidade, destino_pais,
             tipo_viagem, data_inicio, data_fim, orcamento_total
-            from viagem
-            where id_viajante = ? and ativa = 1
-            order by data_inicio asc
-            limit 1`,
+            FROM viagem
+            WHERE id_viajante = ? AND ativa = 1
+            ORDER BY data_inicio ASC
+            LIMIT 1`,
             [idUsuario]
         );
 
@@ -224,10 +224,10 @@ app.get('/home/:idUsuario', async (req, res) => {
         const v = viagens[0];
 
         const [despesas] = await db.query(
-            `select categoria, descricao, valor_despesa, data_despesa
-            from despesa_viagem
-            where id_viagem = ?
-            order by data_despesa desc`,
+            `SELECT categoria, descricao, valor_despesa, data_despesa
+            FROM despesa_viagem
+            WHERE id_viagem = ?
+            ORDER BY data_despesa DESC`,
             [v.id_viagem]
         );
 
@@ -239,16 +239,16 @@ app.get('/home/:idUsuario', async (req, res) => {
         }));
 
         const [check] = await db.query(
-            `select count(*) as total, coalesce(sum(item_checado), 0) as marcados
-            from checklist_bagagem
-            where id_viagem = ?`,
+            `SELECT count(*) as total, coalesce(sum(item_checado), 0) as marcados
+            FROM checklist_bagagem
+            WHERE id_viagem = ?`,
             [v.id_viagem]
         );
     
         const [reemb] = await db.query(
-            `select count(*) as emAnalise
-            from solicitacao_reembolso
-            where id_viagem = ? and status in ('pendente', 'em_analise')`,
+            `SELECT count(*) as emAnalise
+            FROM solicitacao_reembolso
+            WHERE id_viagem = ? AND status IN ('pendente', 'em_analise')`,
             [v.id_viagem]
         );
 
@@ -277,8 +277,8 @@ app.get('/home/:idUsuario', async (req, res) => {
         });
 
     } catch (err) {
-        console.error('erro em /home:', err);
-        res.status(500).json({ erro: 'erro ao carregar home' });
+        console.error('Erro em /home:', err);
+        res.status(500).json({ erro: 'Erro ao carregar home.' });
     }
 });
 
@@ -311,7 +311,7 @@ app.get('/estabelecimentos', (req, res) => {
 
     connection.query(query, params, (err, results) => {
         if (err) {
-            return res.status(500).json({ erro: 'erro ao buscar estabelecimentos' });
+            return res.status(500).json({ erro: 'Erro ao buscar estabelecimentos.' });
         }
         res.json(results);
     });
@@ -394,7 +394,6 @@ app.get('/admin/dashboard', verificarAdmin, async (req, res) => {
     }
 });
 
-// ROTAS DE ADMINISTRAÇÃO (CRUD de Estabelecimentos e Reembolsos)
 app.post('/admin/estabelecimentos', verificarAdmin, (req, res) => {
     const { nome, categoria, faixa_preco, latitude, longitude, horario_abertura, horario_fechamento } = req.body;
     if (!nome || !categoria || !faixa_preco) {
@@ -459,15 +458,12 @@ app.get('/checklist/:idUsuario', async (req, res) => {
     const db = connection.promise();
 
     try {
-        // 1. Busca a viagem ativa do usuário
         const [viagens] = await db.query('SELECT id_viagem FROM viagem WHERE id_viajante = ? AND ativa = 1 LIMIT 1', [idUsuario]);
         
-        // Se não tiver viagem ativa, o checklist é vazio
         if (viagens.length === 0) {
             return res.json([]); 
         }
 
-        // 2. Busca o checklist dessa viagem
         const [rows] = await db.query(
             'SELECT * FROM checklist_bagagem WHERE id_viagem = ? ORDER BY item_checado ASC, id_checklist_item DESC', 
             [viagens[0].id_viagem]
@@ -504,7 +500,6 @@ app.post('/checklist/gerar', async (req, res) => {
             if (limparAnteriores) {
                 await db.query('DELETE FROM checklist_bagagem WHERE id_viagem = ?', [idViagem]);
             }
-            // O DER exige id_viagem, nome_item e item_checado
             const values = itensBase.map(item => [idViagem, item.nome, 0]); 
             await db.query('INSERT INTO checklist_bagagem (id_viagem, nome_item, item_checado) VALUES ?', [values]);
             res.status(201).json({ mensagem: 'Lista gerada!' });
